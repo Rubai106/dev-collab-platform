@@ -86,7 +86,7 @@ npm run dev:server         # API on http://localhost:5000
 npm run dev:client         # app on http://localhost:5173
 ```
 
-Production build of the client: `npm run build`.
+Production build of the client: `npm run build`. Smoke tests (no database needed): `npm test`.
 
 ## Deployment
 
@@ -97,9 +97,9 @@ The live deployment is split-stack:
 
 ## Honest limitations
 
-- **No automated test suite yet.** The client production build passes and all server files pass syntax checks, but there are no unit/integration tests — treat behaviour as manually verified, not test-proven.
+- **Smoke tests only.** `npm test` runs DB-free smoke tests (health, CORS allowlist, auth validation, 401/404 handling, cache and rate-limit guards). There are no DB-backed integration tests yet, so data flows are still manually verified.
 - **Free-tier cold starts:** the Render API sleeps after idle periods; first load can take ~30s.
-- **CORS convenience:** the API currently allows any `*.vercel.app` origin so preview deployments can log in. Tighten this to your exact frontend origin before handling real user data.
+- **CORS is exact-origin:** only the production frontend, localhost dev ports, and any exact origins listed in `CLIENT_URL` (comma-separated, no wildcards) may call the API or open sockets. Add a preview deployment's origin to `CLIENT_URL` if you need it.
 - **Single-instance realtime:** Socket.IO runs in-process without a Redis adapter, so it won't scale horizontally as-is.
 - This is a portfolio/team project, not a production service — no uptime, backup, or data-retention guarantees.
 

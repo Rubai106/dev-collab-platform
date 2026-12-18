@@ -7,6 +7,52 @@ const auth = require('../middleware/auth');
 
 const router = express.Router();
 
+const notifyAssignee = async (req, task, project) => {
+  if (!task.assignedTo || task.assignedTo.toString() === req.user._id.toString()) return;
+  const notification = await Notification.create({
+    recipient: task.assignedTo,
+    type: 'task_assigned',
+    message: `You've been assigned "${task.title}" in "${project.title}"`,
+    project: project._id,
+  });
+  // Push to the recipient's personal room so the bell updates live.
+  const io = req.app.get('io');
+  if (io) io.to(`user:${task.assignedTo}`).emit('notification', notification);
+};
+
+
+
+// GET /api/tasks — tasks across every project the user belongs to
+// (powers Quick Search). Optional filters: q, status, priority, assignedToMe.
+router.get('/', auth, async (req, res) => {
+  try {
+    const projects = await Project.find({ members: req.user._id }).select('_id');
+    const filter = { project: { $in: projects.map((p) => p._id) } };
+    if (['Todo', 'In Progress', 'Completed'].includes(req.query.status)) {
+      filter.status = req.query.status;
+    }
+    if (['Low', 'Medium', 'High'].includes(req.query.priority)) {
+      filter.priority = req.query.priority;
+    }
+    if (req.query.assignedToMe === 'true') filter.assignedTo = req.user._id;
+    if (req.query.q) {
+      const escaped = String(req.query.q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$or = [
+        { title: { $regex: escaped, $options: 'i' } },
+        { description: { $regex: escaped, $options: 'i' } },
+      ];
+    }
+    const tasks = await Task.find(filter)
+      .populate('assignedTo', 'name profilePicture')
+      .populate('createdBy', 'name')
+      .sort({ updatedAt: -1 })
+      .limit(200);
+    res.json(tasks);
+  } catch (error) {
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // GET /api/tasks/project/:projectId
 router.get('/project/:projectId', auth, async (req, res) => {
   try {
@@ -60,14 +106,7 @@ router.post(
         .populate('assignedTo', 'name profilePicture')
         .populate('createdBy', 'name');
 
-      if (task.assignedTo && task.assignedTo.toString() !== req.user._id.toString()) {
-        await Notification.create({
-          recipient: task.assignedTo,
-          type: 'task_assigned',
-          message: `You've been assigned "${task.title}" in "${project.title}"`,
-          project: project._id,
-        });
-      }
+      await notifyAssignee(req, task, project);
 
       res.status(201).json(populated);
     } catch (error) {
@@ -102,14 +141,7 @@ router.put('/:id', auth, async (req, res) => {
       .populate('assignedTo', 'name profilePicture')
       .populate('createdBy', 'name');
 
-    if (req.body.assignedTo && req.body.assignedTo !== req.user._id.toString()) {
-      await Notification.create({
-        recipient: req.body.assignedTo,
-        type: 'task_assigned',
-        message: `You've been assigned "${task.title}" in "${project.title}"`,
-        project: project._id,
-      });
-    }
+    if (req.body.assignedTo) await notifyAssignee(req, task, project);
 
     res.json(populated);
   } catch (error) {
@@ -125,14 +157,27 @@ router.put('/reorder/batch', auth, async (req, res) => {
       return res.status(400).json({ message: 'Tasks array is required' });
     }
 
-    const bulkOps = tasks.map((t) => ({
-      updateOne: {
-        filter: { _id: t._id },
-        update: { $set: { status: t.status, order: t.order } },
-      },
-    }));
+    const ids = tasks.map((t) => t._id).filter(Boolean);
+    const existing = await Task.find({ _id: { $in: ids } }).select('project');
+    const projectIds = [...new Set(existing.map((t) => t.project.toString()))];
+    const memberProjects = await Project.countDocuments({
+      _id: { $in: projectIds },
+      members: req.user._id,
+    });
+    if (memberProjects !== projectIds.length) {
+      return res.status(403).json({ message: 'You must be a project member' });
+    }
 
-    await Task.bulkWrite(bulkOps);
+    const bulkOps = tasks
+      .filter((t) => t._id && ['Todo', 'In Progress', 'Completed'].includes(t.status))
+      .map((t) => ({
+        updateOne: {
+          filter: { _id: t._id },
+          update: { $set: { status: t.status, order: Number(t.order) || 0 } },
+        },
+      }));
+
+    if (bulkOps.length > 0) await Task.bulkWrite(bulkOps);
     res.json({ message: 'Tasks reordered' });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });

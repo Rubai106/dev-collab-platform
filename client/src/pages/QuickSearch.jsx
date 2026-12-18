@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../api/axios';
 import { FiSearch, FiFilter, FiChevronRight } from 'react-icons/fi';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import './QuickSearch.css';
 
@@ -15,6 +16,7 @@ const QuickSearch = () => {
     assignedToMe: false,
   });
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   useEffect(() => {
     if (query.length > 0) {
@@ -34,7 +36,7 @@ const QuickSearch = () => {
       allTasks = allTasks.filter(
         (task) =>
           task.title.toLowerCase().includes(query.toLowerCase()) ||
-          task.description.toLowerCase().includes(query.toLowerCase())
+          (task.description || '').toLowerCase().includes(query.toLowerCase())
       );
 
       // Apply filters
@@ -45,7 +47,7 @@ const QuickSearch = () => {
         allTasks = allTasks.filter((task) => task.priority === filters.priority);
       }
       if (filters.assignedToMe) {
-        allTasks = allTasks.filter((task) => task.assignedTo === localStorage.getItem('userId'));
+        allTasks = allTasks.filter((task) => (task.assignedTo?._id || task.assignedTo) === user?._id);
       }
 
       setResults(allTasks.slice(0, 10));

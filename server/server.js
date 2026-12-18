@@ -7,6 +7,7 @@ const dotenv = require('dotenv');
 const compression = require('compression');
 const connectDB = require('./config/db');
 const { initializeSocket } = require('./socket/socket');
+const { buildAllowedOrigins, makeIsAllowedOrigin } = require('./utils/cors');
 
 dotenv.config();
 
@@ -17,28 +18,8 @@ const server = http.createServer(app);
 app.use(compression());
 app.use(helmet());
 
-const configuredOrigins = (process.env.CLIENT_URL || '')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-
-const allowedOrigins =
-  configuredOrigins.length > 0
-    ? configuredOrigins
-    : ['http://localhost:5173', 'http://localhost:3000'];
-
-const isAllowedOrigin = (origin) => {
-  if (!origin) return true;
-  if (allowedOrigins.length === 0) return true;
-  
-  // Implicitly allow any vercel.app deploy domains to prevent login blocks
-  if (origin.endsWith('.vercel.app')) return true;
-
-  return allowedOrigins.some(allowed => 
-    allowed === origin || 
-    (allowed.includes('*') && new RegExp('^' + allowed.replace(/\./g, '\\.').replace(/\*/g, '.*') + '$').test(origin))
-  );
-};
+const allowedOrigins = buildAllowedOrigins(process.env.CLIENT_URL);
+const isAllowedOrigin = makeIsAllowedOrigin(allowedOrigins);
 
 const corsOptions = {
   origin(origin, callback) {
@@ -101,14 +82,34 @@ app.get('/api', (req, res) => {
   res.json({ status: 'DevCollab API running', timestamp: new Date().toISOString() });
 });
 
+// Unknown API routes get JSON, not Express's default HTML 404.
+app.use('/api', (req, res) => {
+  res.status(404).json({ message: 'Route not found' });
+});
+
+// Central error handler (also turns CORS rejections into a clean 403).
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err && /not allowed by CORS/.test(err.message || '')) {
+    return res.status(403).json({ message: 'Origin not allowed' });
+  }
+  console.error(err);
+  return res.status(500).json({ message: 'Server error' });
+});
+
 // Socket.io
 initializeSocket(io);
+app.set('io', io);
 
 // Start
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(() => {
-  server.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
+if (require.main === module) {
+  connectDB().then(() => {
+    server.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
   });
-});
+}
+
+module.exports = { app, server, io, allowedOrigins, isAllowedOrigin };

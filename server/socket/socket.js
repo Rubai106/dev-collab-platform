@@ -1,10 +1,14 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const Project = require('../models/Project');
 
+// userId -> Set of socket ids (a user can have several tabs open)
 const onlineUsers = new Map();
 
+const roomOf = (data) => data?.projectId || data?.room || null;
+
 function initializeSocket(io) {
-  // Configure socket.io for better performance
   io.engine.ws.perMessageDeflate = true;
   io.engine.maxHttpBufferSize = 1e6; // 1MB
 
@@ -25,62 +29,66 @@ function initializeSocket(io) {
     }
   });
 
+  const broadcastOnline = () => io.emit('onlineUsers', Array.from(onlineUsers.keys()));
+
   io.on('connection', (socket) => {
-    console.log(`User connected: ${socket.userName}`);
-    onlineUsers.set(socket.userId, socket.id);
+    if (!onlineUsers.has(socket.userId)) onlineUsers.set(socket.userId, new Set());
+    onlineUsers.get(socket.userId).add(socket.id);
+    // Personal room: server-side code pushes notifications here.
+    socket.join(`user:${socket.userId}`);
+    broadcastOnline();
 
-    // Send online users list with debouncing (not on every connection)
-    if (onlineUsers.size % 10 === 0 || onlineUsers.size <= 3) {
-      io.emit('onlineUsers', Array.from(onlineUsers.keys()));
-    }
-
-    socket.on('joinRoom', (projectId) => {
-      socket.join(projectId);
-    });
-
-    socket.on('leaveRoom', (projectId) => {
-      socket.leave(projectId);
-    });
-
-    socket.on('sendMessage', (data) => {
-      io.to(data.projectId).emit('newMessage', {
-        _id: data._id,
-        text: data.text,
-        sender: {
-          _id: socket.userId,
-          name: socket.userName,
-        },
-        project: data.projectId,
-        createdAt: new Date().toISOString(),
-      });
-    });
-
-    socket.on('typing', (data) => {
-      socket.to(data.projectId).emit('userTyping', {
-        userId: socket.userId,
-        userName: socket.userName,
-      });
-    });
-
-    socket.on('stopTyping', (data) => {
-      socket.to(data.projectId).emit('userStopTyping', {
-        userId: socket.userId,
-      });
-    });
-
-    socket.on('sendNotification', (data) => {
-      const recipientSocketId = onlineUsers.get(data.recipientId);
-      if (recipientSocketId) {
-        io.to(recipientSocketId).emit('newNotification', data.notification);
+    // Only project members may join a project room; every room-scoped
+    // event below additionally requires the socket to be in that room.
+    socket.on('joinRoom', async (projectId) => {
+      try {
+        if (!mongoose.isValidObjectId(projectId)) return;
+        const project = await Project.findById(projectId).select('members').lean();
+        const isMember = project?.members?.some((m) => m.toString() === socket.userId);
+        if (isMember) socket.join(projectId.toString());
+      } catch (err) {
+        // Join failures are silent; REST endpoints enforce access too.
       }
     });
 
+    socket.on('leaveRoom', (projectId) => {
+      if (projectId) socket.leave(projectId.toString());
+    });
+
+    const inRoom = (data) => {
+      const room = roomOf(data);
+      return room && socket.rooms.has(room.toString()) ? room.toString() : null;
+    };
+
+    // Chat persists via REST first; this only relays the saved message
+    // to the room (including the sender, whose client de-duplicates).
+    socket.on('sendMessage', (data) => {
+      const room = inRoom(data);
+      if (!room || !data?.message?._id) return;
+      io.to(room).emit('newMessage', data.message);
+    });
+
+    socket.on('typing', (data) => {
+      const room = inRoom(data);
+      if (room) socket.to(room).emit('typing', { userId: socket.userId, userName: socket.userName });
+    });
+
+    socket.on('stopTyping', (data) => {
+      const room = inRoom(data);
+      if (room) socket.to(room).emit('stopTyping', { userId: socket.userId, userName: socket.userName });
+    });
+
     socket.on('taskUpdate', (data) => {
-      io.to(data.projectId).emit('taskUpdated', data);
+      const room = inRoom(data);
+      if (!room) return;
+      // Array payload = new board state; otherwise clients refetch.
+      io.to(room).emit('taskUpdated', Array.isArray(data.tasks) ? data.tasks : { projectId: room });
     });
 
     socket.on('focusStart', (data) => {
-      io.to(data.projectId).emit('memberFocusStart', {
+      const room = inRoom(data);
+      if (!room) return;
+      io.to(room).emit('memberFocusStart', {
         userId: socket.userId,
         userName: socket.userName,
         taskTitle: data.taskTitle || '',
@@ -89,22 +97,22 @@ function initializeSocket(io) {
     });
 
     socket.on('focusEnd', (data) => {
-      io.to(data.projectId).emit('memberFocusEnd', {
-        userId: socket.userId,
-        userName: socket.userName,
-      });
+      const room = inRoom(data);
+      if (room) io.to(room).emit('memberFocusEnd', { userId: socket.userId, userName: socket.userName });
     });
 
     socket.on('blockerUpdate', (data) => {
-      io.to(data.projectId).emit('blockerUpdated', data);
+      const room = inRoom(data);
+      if (room) io.to(room).emit('blockerUpdated', { projectId: room });
     });
 
     socket.on('disconnect', () => {
-      console.log(`User disconnected: ${socket.userName}`);
-      onlineUsers.delete(socket.userId);
-      if (onlineUsers.size % 10 === 0 || onlineUsers.size === 0) {
-        io.emit('onlineUsers', Array.from(onlineUsers.keys()));
+      const sockets = onlineUsers.get(socket.userId);
+      if (sockets) {
+        sockets.delete(socket.id);
+        if (sockets.size === 0) onlineUsers.delete(socket.userId);
       }
+      broadcastOnline();
     });
   });
 }

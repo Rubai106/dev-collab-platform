@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Link } from 'react-router-dom';
 import { SocketProvider } from './context/SocketContext';
 import Navbar from './components/Navbar';
 import PrivateRoute from './components/PrivateRoute';
@@ -50,6 +50,14 @@ const PageLoader = () => (
   </div>
 );
 
+const NotFound = () => (
+  <div style={{ textAlign: 'center', padding: '4rem 1rem' }}>
+    <h1>404 — Page not found</h1>
+    <p>That page doesn't exist.</p>
+    <Link to="/">Back to home</Link>
+  </div>
+);
+
 function App() {
   return (
     <SocketProvider>
@@ -77,6 +85,7 @@ function App() {
             <Route path="/analytics" element={<PrivateRoute><Analytics /></PrivateRoute>} />
             <Route path="/search" element={<PrivateRoute><QuickSearch /></PrivateRoute>} />
             <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
       </main>

@@ -32,14 +32,11 @@ export const getSocketUrl = () => {
     }
   }
 
-  // Fallback for production if no specific API/Socket URL is provided
-  if (typeof window !== 'undefined' && !window.location.hostname.includes('localhost')) {
-    return window.location.origin; // Same-origin fallback
-  }
-
   if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
     return 'http://localhost:5000';
   }
 
-  return undefined;
+  // Production: the SPA is on Vercel but Socket.IO lives on the Render
+  // API (the /api rewrite does not carry websockets), so default there.
+  return 'https://dev-collab-platform-eme5.onrender.com';
 };

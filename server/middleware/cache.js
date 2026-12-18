@@ -11,8 +11,15 @@ const getCacheKey = (req) => {
 };
 
 const cacheMiddleware = (req, res, next) => {
-  // Only cache GET requests
-  if (req.method !== 'GET') {
+  // Only cache unauthenticated GET requests. Authenticated responses are
+  // per-user: keying the cache by URL alone would serve one user's data
+  // to another, and entries were never invalidated on writes. Health
+  // checks must always be live too.
+  if (
+    req.method !== 'GET' ||
+    req.headers.authorization ||
+    req.originalUrl.startsWith('/api/health')
+  ) {
     return next();
   }
 
@@ -33,6 +40,9 @@ const cacheMiddleware = (req, res, next) => {
   // Override res.json to cache the response
   const originalJson = res.json.bind(res);
   res.json = function (data) {
+    if (res.statusCode !== 200) {
+      return originalJson(data);
+    }
     const cacheKey = getCacheKey(req);
     cache.set(cacheKey, {
       data,

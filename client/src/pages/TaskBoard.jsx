@@ -87,7 +87,7 @@ const TaskBoard = () => {
         tasks: reordered.map((t) => ({ _id: t._id, status: t.status, order: t.order })),
       });
       if (socket) {
-        socket.emit('taskUpdate', { room: projectId, tasks: reordered });
+        socket.emit('taskUpdate', { projectId, tasks: reordered });
       }
     } catch (err) {
       toast.error('Failed to reorder');
@@ -106,7 +106,7 @@ const TaskBoard = () => {
       }
       setModalOpen(false);
       setEditingTask(null);
-      if (socket) socket.emit('taskUpdate', { room: projectId });
+      if (socket) socket.emit('taskUpdate', { projectId });
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to save task');
     }

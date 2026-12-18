@@ -3,6 +3,10 @@ const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
+const { makeRateLimiter } = require('../middleware/rateLimit');
+
+const authLimiter = makeRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 });
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 
 const router = express.Router();
 
@@ -13,6 +17,7 @@ const generateToken = (id) => {
 // POST /api/auth/register
 router.post(
   '/register',
+  authLimiter,
   [
     body('name').trim().notEmpty().withMessage('Name is required'),
     body('email').isEmail().withMessage('Valid email is required'),
@@ -25,7 +30,8 @@ router.post(
         return res.status(400).json({ message: errors.array()[0].msg });
       }
 
-      const { name, email, password } = req.body;
+      const { name, password } = req.body;
+      const email = normalizeEmail(req.body.email);
 
       const existingUser = await User.findOne({ email });
       if (existingUser) {
@@ -56,6 +62,7 @@ router.post(
 // POST /api/auth/login
 router.post(
   '/login',
+  authLimiter,
   [
     body('email').isEmail().withMessage('Valid email is required'),
     body('password').notEmpty().withMessage('Password is required'),
@@ -67,7 +74,8 @@ router.post(
         return res.status(400).json({ message: errors.array()[0].msg });
       }
 
-      const { email, password } = req.body;
+      const { password } = req.body;
+      const email = normalizeEmail(req.body.email);
 
       const user = await User.findOne({ email }).select('+password');
       if (!user) {

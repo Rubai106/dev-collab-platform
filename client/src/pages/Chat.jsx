@@ -40,7 +40,7 @@ const Chat = () => {
       socket.emit('joinRoom', projectId);
 
       socket.on('newMessage', (msg) => {
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
       });
 
       socket.on('typing', ({ userName }) => {
@@ -66,10 +66,10 @@ const Chat = () => {
 
   const handleTyping = () => {
     if (socket) {
-      socket.emit('typing', { room: projectId, userName: user.name });
+      socket.emit('typing', { projectId, userName: user.name });
       clearTimeout(typingTimeout.current);
       typingTimeout.current = setTimeout(() => {
-        socket.emit('stopTyping', { room: projectId, userName: user.name });
+        socket.emit('stopTyping', { projectId, userName: user.name });
       }, 2000);
     }
   };
@@ -80,9 +80,10 @@ const Chat = () => {
 
     try {
       const res = await api.post('/messages', { text, project: projectId });
+      setMessages((prev) => (prev.some((m) => m._id === res.data._id) ? prev : [...prev, res.data]));
       if (socket) {
-        socket.emit('sendMessage', { room: projectId, message: res.data });
-        socket.emit('stopTyping', { room: projectId, userName: user.name });
+        socket.emit('sendMessage', { projectId, message: res.data });
+        socket.emit('stopTyping', { projectId, userName: user.name });
       }
       setText('');
     } catch (err) {
@@ -112,7 +113,7 @@ const Chat = () => {
   }, {});
 
   const onlineMembers = project?.members?.filter((m) =>
-    Array.isArray(onlineUsers) && onlineUsers.some((ou) => ou.userId === m._id)
+    Array.isArray(onlineUsers) && onlineUsers.some((ou) => (ou?.userId || ou) === m._id)
   ) || [];
 
   if (loading) return <div className="loading-screen"><div className="spinner"></div></div>;

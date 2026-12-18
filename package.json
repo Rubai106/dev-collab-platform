@@ -11,6 +11,7 @@
     "build": "npm run build --prefix client",
     "start": "npm run start --prefix server",
     "dev:client": "npm run dev --prefix client",
-    "dev:server": "npm run dev --prefix server"
+    "dev:server": "npm run dev --prefix server",
+    "test": "npm test --prefix server"
   }
 }
